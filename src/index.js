@@ -1,6 +1,7 @@
 const H={"content-type":"application/json; charset=utf-8"};
 const CATS=new Set(["digital","services","ai"]), TYPES=new Set(["digital","service","ai_solution"]), CURS=new Set(["USD","EUR","GBP","SAR","AED","USDT"]);
 const out=(x,s=200)=>new Response(JSON.stringify(x),{status:s,headers:H}), err=(s,m)=>out({detail:m},s), now=()=>new Date().toISOString(), uid=()=>crypto.randomUUID(), ref=()=>"NX-"+uid().replaceAll("-","").slice(0,10).toUpperCase();
+function likeQuery(v){let s=String(v||"");while(new TextEncoder().encode(s).length>48)s=s.slice(0,-1);return s}
 function cents(v){const n=Number(v);if(!Number.isFinite(n)||n<=0||n>999999999)throw Object.assign(new Error("Invalid monetary amount"),{status:422});return Math.round(n*100)}
 const money=n=>(n/100).toFixed(2), emailOk=e=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(e||""));
 function equal(a,b){const x=new TextEncoder().encode(String(a)),y=new TextEncoder().encode(String(b));if(x.length!==y.length)return false;let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0}
@@ -15,7 +16,7 @@ async function handle(r,e){
  if(p==="/api/health"&&m==="GET")return out({ok:true,service:"NEXORA",version:"2.0.0",runtime:"cloudflare-workers-d1",time:now()});
  if(p==="/api/categories"&&m==="GET")return out([{id:"digital",name:"Digital Products",description:"Downloadable tools, templates and resources"},{id:"services",name:"Creative Services",description:"Specialist work delivered to order"},{id:"ai",name:"AI Solutions",description:"AI tools, workflows and subscriptions"}]);
  if(p==="/api/products"&&m==="GET"){
-  const c=u.searchParams.get("category"),q=u.searchParams.get("q"),limit=Math.min(100,Math.max(1,Number(u.searchParams.get("limit")||60))),offset=Math.max(0,Number(u.searchParams.get("offset")||0)),w=["active=1"],a=[];
+  const c=u.searchParams.get("category"),q=likeQuery(u.searchParams.get("q")),limit=Math.min(100,Math.max(1,Number(u.searchParams.get("limit")||60))),offset=Math.max(0,Number(u.searchParams.get("offset")||0)),w=["active=1"],a=[];
   if(c){w.push("category=?");a.push(c)}if(q){w.push("(name LIKE ? OR description LIKE ?)");a.push("%"+q+"%","%"+q+"%")}const where=w.join(" AND ");
   const [rows,total]=await Promise.all([db.prepare("SELECT id,slug,name,description,category,product_type,price,currency,image_url,delivery_note,stock FROM products WHERE "+where+" ORDER BY created_at DESC LIMIT ? OFFSET ?").bind(...a,limit,offset).all(),db.prepare("SELECT COUNT(*) AS total FROM products WHERE "+where).bind(...a).first()]);
   return out({items:rows.results||[],total:total?.total||0,limit,offset});
