@@ -386,7 +386,9 @@ def admin_audit(limit: int = Query(default=100, ge=1, le=300), actor: str = Depe
     return {"items": [dict(r) for r in rows]}
 
 def payment_gateway_configured() -> bool:
-    return bool(os.getenv("SCARABPAY_PAYMENT_API_KEY"))
+    key = os.getenv("SCARABPAY_PAYMENT_API_KEY", "")
+    secret = os.getenv("SCARABPAY_PAYMENT_WEBHOOK_SECRET", "")
+    return key.startswith(("sk_test_", "sk_live_")) and bool(secret)
 
 @app.post("/api/orders/{reference}/checkout")
 async def create_scarabpay_checkout(reference: str, payload: dict[str, str]):
