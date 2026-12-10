@@ -56,4 +56,4 @@ async function handle(r,e){
  }
  return null;
 }
-export default {async fetch(request,env){try{if(!env.DB)return err(503,"D1 database binding DB is missing");const response=await handle(request,env);if(response)return response;if(env.ASSETS)return env.ASSETS.fetch(request);return err(404,"Not found")}catch(ex){const s=Number(ex.status)||500;if(s>=500)console.error("NEXORA Worker error",ex);return err(s,s>=500?"Internal server error":ex.message)}}};
+export default {async fetch(request,env){try{if(!env.DB)return err(503,"D1 database binding DB is missing");const response=await handle(request,env);if(response)return response;if(env.ASSETS){if(request.method==="GET"&&(new URL(request.url).pathname==="/admin"||new URL(request.url).pathname==="/admin/")){const assetUrl=new URL(request.url);assetUrl.pathname="/admin.html";return env.ASSETS.fetch(new Request(assetUrl,request))}return env.ASSETS.fetch(request)}return err(404,"Not found")}catch(ex){const s=Number(ex.status)||500;if(s>=500)console.error("NEXORA Worker error",ex);return err(s,s>=500?"Internal server error":ex.message)}}};
