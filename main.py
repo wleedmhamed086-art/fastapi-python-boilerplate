@@ -460,8 +460,13 @@ async def scarabpay_payment_webhook(request: Request):
         reference = str(data["order_id"]).upper()
     except (ValueError, KeyError, TypeError):
         raise HTTPException(400, "Invalid ScarabPay webhook payload")
-    if event.get("sandbox") and os.getenv("SCARABPAY_PAYMENT_API_KEY", "").startswith("sk_live_"):
+    payment_key = os.getenv("SCARABPAY_PAYMENT_API_KEY", "")
+    if payment_key.startswith("sk_live_") and event.get("sandbox"):
         raise HTTPException(400, "Sandbox event cannot settle a live order")
+    if payment_key.startswith("sk_test_") and not event.get("sandbox"):
+        raise HTTPException(400, "Live event cannot settle a sandbox order")
+    if not payment_key.startswith(("sk_live_", "sk_test_")):
+        raise HTTPException(503, "ScarabPay payment API key mode is invalid")
     with db() as conn:
         if conn.execute("SELECT 1 FROM webhook_events WHERE delivery_id=?", (delivery_id,)).fetchone():
             return {"ok": True, "duplicate": True}
