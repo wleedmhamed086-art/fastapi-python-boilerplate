@@ -1,71 +1,72 @@
-# NEXORA — Cloudflare D1 port
+# NEXORA — Cloudflare Workers + D1
 
-This branch is the Cloudflare migration workstream. It is intentionally separate from
-`main` and from the existing store foundation branch.
+The Cloudflare runtime is a native JavaScript Worker backed by D1. The existing FastAPI application uses synchronous DB-API operations, which do not map directly to the asynchronous D1 binding. This Worker provides the Cloudflare API runtime without pretending that the synchronous Python database layer can run unchanged.
 
-## What is prepared
+## Local development
 
-- `cloudflare/migrations/0001_initial.sql` defines the D1 schema matching the current
-  NEXORA store tables, including ScarabPay invoice fields and webhook idempotency.
-- The migration uses SQLite-compatible SQL and preserves the existing text-based
-  decimal representation for prices and totals.
-- No credentials, API tokens, account identifiers, or payment secrets are stored here.
-
-## Important: not deployable yet
-
-The current application in `main.py` uses a synchronous DB-API abstraction backed by
-`sqlite3` or `psycopg`. Cloudflare D1's Worker binding is asynchronous
-(`prepare().bind().first()/all()/run()`). Pointing Wrangler at `main.py`, adding
-`workers.asgi.entrypoint(app)`, or creating only a Wrangler config would not migrate
-the data layer and would leave the store incorrectly backed by local SQLite.
-
-Do not deploy this branch as a live store until the following work is complete:
-
-1. Add an async D1 repository adapter using the Python Workers D1 binding.
-2. Convert database-using FastAPI handlers and startup initialization to async D1 calls.
-3. Preserve the local SQLite adapter for ordinary development and the existing test suite.
-4. Replace interactive multi-statement transaction assumptions with D1 `batch()` or
-   single-statement conditional writes. D1 does not support interactive BEGIN/COMMIT.
-5. Add a Cloudflare Worker ASGI entry point and Workers Static Assets routing for
-   `public/`, while keeping API routes higher priority than static assets.
-6. Add local Worker integration tests for product listing, order creation/idempotency,
-   customer tracking, admin fulfilment, ScarabPay checkout and signed webhook handling.
-7. Verify the exact Python package set with `pywrangler dev` before any deployment.
-
-## D1 migration
-
-After a D1 database has been created in the user's Cloudflare account and its name is
-confirmed, update the Wrangler configuration with the actual database binding and ID.
-Do not invent a database ID.
-
-Local migration:
+Requirements: Node.js 20+ and npm.
 
 ```bash
+npm install
 npx wrangler d1 migrations apply nexora-db --local
+npm run dev
 ```
 
-Remote migration (only after confirming the selected account and database):
+Local development uses Wrangler's local D1 database. Cloudflare login is only needed for remote account operations.
+
+## Create the D1 database
+
+```bash
+npx wrangler d1 create nexora-db
+```
+
+Copy the database ID returned by Wrangler into wrangler.jsonc, replacing the placeholder. Then apply the schema:
 
 ```bash
 npx wrangler d1 migrations apply nexora-db --remote
 ```
 
-## Secrets to configure in Cloudflare later
+Do not apply remote migrations until the correct Cloudflare account and database are selected.
 
-Set these using the Cloudflare dashboard or `wrangler secret put`; never commit values:
+## Configure secrets
 
-- `NEXORA_ADMIN_API_KEY`
-- `SCARABPAY_PAYMENT_API_KEY` (Sandbox key first)
-- `SCARABPAY_PAYMENT_WEBHOOK_SECRET`
-- `SCARABPAY_PAYMENT_RETURN_URL` (only after the deployed hostname is known)
-- `SCARABPAY_API_TOKEN` (separate Gift Merchants supplier token, if needed)
+Use Cloudflare dashboard secrets or Wrangler:
 
-Customer payment and Gift Merchants supplier credentials are separate integrations.
-Do not reuse one credential for the other.
+```bash
+npx wrangler secret put NEXORA_ADMIN_API_KEY
+npx wrangler secret put SCARABPAY_PAYMENT_API_KEY
+npx wrangler secret put SCARABPAY_PAYMENT_WEBHOOK_SECRET
+npx wrangler secret put SCARABPAY_API_TOKEN
+```
 
-## Current release status
+The last secret is optional and belongs to the separate Gift Merchants supplier API. Never reuse it as the customer-payment key. Begin with ScarabPay Sandbox credentials. Never commit secrets or paste them into chat.
 
-Database schema groundwork only. No Worker has been deployed, no D1 database has been
-created, no payment credentials have been configured, and no live payment flow has
-been tested. The existing Render files are retained for historical context but are not
-the deployment path for this branch.
+Set SCARABPAY_PAYMENT_RETURN_URL only after the public Worker URL and return flow are confirmed.
+
+## Deployment
+
+```bash
+npm run deploy
+```
+
+Cloudflare can assign a workers.dev hostname if enabled for the account. ScarabPay must separately accept and verify that exact hostname before relying on Website Payments.
+
+## Worker routes
+
+- Public catalogue, categories and health.
+- Order creation with server-side pricing, idempotency, and customer tracking.
+- Admin product listing/creation/update, order listing, payment confirmation, delivery and audit history.
+- ScarabPay USD invoice checkout and HMAC/timestamp-verified payment webhook.
+- Separate, read-only Gift Merchants supplier status/account/catalogue checks.
+- Existing public storefront and admin HTML served as Workers Static Assets.
+
+## Release gates
+
+This is a Cloudflare implementation branch, not proof of a deployed or production-tested store. Before live payments:
+1. Run local D1 migrations and the Worker.
+2. Test catalogue, order creation, idempotency, tracking, admin authentication and fulfilment.
+3. Test ScarabPay Sandbox invoice and signed webhook, including duplicates, stale signatures, wrong amount and key mode.
+4. Confirm the public hostname with ScarabPay and configure the webhook URL.
+5. Review rate limiting, admin key rotation, privacy, refunds, support and fulfilment policies.
+
+Gift Merchants automatic ordering is deliberately disabled until its order API contract and fulfilment lifecycle are verified. The original FastAPI app remains for local development and the existing PostgreSQL path.
