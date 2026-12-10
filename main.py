@@ -21,7 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 APP_DIR = Path(__file__).resolve().parent
 PUBLIC_DIR = APP_DIR / "public"
-DB_PATH = os.getenv("DATABASE_PATH", "/tmp/nexora.db")
+DB_URL = os.getenv("DATABASE_URL", "").strip()
+DB_PATH = os.getenv("DATABASE_PATH", "./data/nexora.db")
 ADMIN_API_KEY = os.getenv("NEXORA_ADMIN_API_KEY", "")
 ORDER_STATUSES = {"awaiting_payment", "paid", "processing", "fulfilled", "cancelled", "refunded"}
 
@@ -30,18 +31,55 @@ async def lifespan(application: FastAPI):
     init_db()
     yield
 
-app = FastAPI(title="NEXORA", description="Global Digital Products & Services", version="1.0.0", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
+app = FastAPI(title="NEXORA", description="Global Digital Products & Services", version="1.1.0", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+class DatabaseConnection:
+    """Small DB-API adapter keeping the existing parameterized SQL portable."""
+    def __init__(self, connection: Any, postgres: bool = False):
+        self.connection = connection
+        self.postgres = postgres
+
+    def execute(self, query: str, params: tuple[Any, ...] = ()):
+        if self.postgres:
+            query = query.replace("?", "%s")
+        return self.connection.execute(query, params)
+
+    def executescript(self, script: str) -> None:
+        for statement in script.split(";"):
+            if statement.strip():
+                self.execute(statement)
+
+    def commit(self) -> None:
+        self.connection.commit()
+
+    def rollback(self) -> None:
+        self.connection.rollback()
+
+    def close(self) -> None:
+        self.connection.close()
+
 @contextmanager
 def db():
-    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH, timeout=20)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 20000")
+    if DB_URL:
+        if not DB_URL.startswith(("postgres://", "postgresql://")):
+            raise RuntimeError("DATABASE_URL must use postgres:// or postgresql://")
+        try:
+            import psycopg
+            from psycopg.rows import dict_row
+        except ImportError as exc:
+            raise RuntimeError("PostgreSQL support requires the psycopg package") from exc
+        raw_conn = psycopg.connect(DB_URL, row_factory=dict_row, connect_timeout=10)
+        conn = DatabaseConnection(raw_conn, postgres=True)
+    else:
+        Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+        raw_conn = sqlite3.connect(DB_PATH, timeout=20)
+        raw_conn.row_factory = sqlite3.Row
+        raw_conn.execute("PRAGMA foreign_keys = ON")
+        raw_conn.execute("PRAGMA busy_timeout = 20000")
+        conn = DatabaseConnection(raw_conn)
     try:
         yield conn
         conn.commit()
