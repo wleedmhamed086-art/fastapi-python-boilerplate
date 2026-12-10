@@ -227,7 +227,7 @@ def list_products(category: str | None = None, q: str | None = Query(default=Non
             f"SELECT id,slug,name,description,category,product_type,price,currency,image_url,delivery_note,stock FROM products WHERE {' AND '.join(clauses)} ORDER BY created_at DESC LIMIT ? OFFSET ?",
             (*params, limit, offset),
         ).fetchall()
-        total = conn.execute(f"SELECT COUNT(*) FROM products WHERE {' AND '.join(clauses)}", params).fetchone()[0]
+        total = conn.execute(f"SELECT COUNT(*) AS total FROM products WHERE {' AND '.join(clauses)}", params).fetchone()["total"]
     return {"items": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}
 
 @app.post("/api/orders", status_code=status.HTTP_201_CREATED)
