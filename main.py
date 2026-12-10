@@ -391,7 +391,7 @@ def payment_gateway_configured() -> bool:
 @app.post("/api/orders/{reference}/checkout")
 async def create_scarabpay_checkout(reference: str, payload: dict[str, str]):
     email = (payload.get("customer_email") or "").strip().lower()
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(422, "A valid customer_email is required")
     if not payment_gateway_configured():
         raise HTTPException(503, "ScarabPay payment gateway is not configured")
