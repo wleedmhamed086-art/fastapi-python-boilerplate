@@ -1,28 +1,27 @@
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fexamples%2Ftree%2Fmain%2Fpython%2Ffastapi&demo-title=FastAPI&demo-description=Use%20FastAPI%20on%20Vercel%20with%20Serverless%20Functions%20using%20the%20Python%20Runtime.&demo-url=https%3A%2F%2Fvercel-plus-fastapi.vercel.app%2F&demo-image=https://assets.vercel.com/image/upload/v1669994600/random/python.png)
+# NEXORA
 
-# FastAPI + Vercel
+**Global Digital Products & Services**
 
-This example shows how to use FastAPI on Vercel with Serverless Functions using the [Python Runtime](https://vercel.com/docs/concepts/functions/serverless-functions/runtimes/python).
+Your Digital World. One Marketplace.
 
-## Demo
+NEXORA is the working project name for a global digital marketplace covering digital products, creative services, and AI solutions.
 
-https://vercel-plus-fastapi.vercel.app/
+## Current engineering foundation
 
-## How it Works
+This repository was selected as a separate backend starting point for NEXORA. It currently contains a minimal FastAPI/Vercel example; it is **not yet a complete marketplace**.
 
-This example uses the Asynchronous Server Gateway Interface (ASGI) with FastAPI to enable handling requests on Vercel with Serverless Functions.
+Development is taking place on `feature/nexora-store-foundation`. The `main` branch has not been changed.
 
-## Running Locally
+## Planned backend capabilities
 
-```bash
-npm i -g vercel
-vercel dev
-```
+- Product catalogue and supplier integration
+- Internal order lifecycle and idempotency protection
+- Customer payment status tracking; customer payment gateway remains unconfigured
+- A server-side ScarabPay supplier adapter
+- Order fulfilment, audit logs, and operational error handling
 
-Your FastAPI application is now available at `http://localhost:3000`.
+ScarabPay is a supplier integration, not customer payment collection. Live purchases must remain disabled until customer payment is independently confirmed and supplier account readiness is verified.
 
-## One-Click Deploy
+## Local development
 
-Deploy the example using [Vercel](https://vercel.com?utm_source=github&utm_medium=readme&utm_campaign=vercel-examples):
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fvercel%2Fexamples%2Ftree%2Fmain%2Fpython%2Ffastapi&demo-title=FastAPI&demo-description=Use%20FastAPI%20on%20Vercel%20with%20Serverless%20Functions%20using%20the%20Python%20Runtime.&demo-url=https%3A%2F%2Fvercel-plus-fastapi.vercel.app%2F&demo-image=https://assets.vercel.com/image/upload/v1669994600/random/python.png)
+Use the repository's configured Vercel/Python workflow to run the FastAPI application locally.
