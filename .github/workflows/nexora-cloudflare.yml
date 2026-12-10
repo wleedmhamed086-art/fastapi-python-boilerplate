@@ -35,5 +35,7 @@ jobs:
           assert expected <= actual, (expected, actual)
           columns = {row[1] for row in db.execute("PRAGMA table_info(orders)")}
           assert {"payment_invoice_id", "payment_checkout_url", "payment_expires_at"} <= columns
-          print("Wrangler config and D1 schema checks passed.")
+          triggers = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+          assert "prevent_negative_product_stock" in triggers
+          print("Wrangler config, D1 schema and inventory trigger checks passed.")
           PY
