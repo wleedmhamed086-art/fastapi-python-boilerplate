@@ -147,7 +147,7 @@ def test_mixed_currency_order_is_rejected(client):
     assert response.status_code == 422
 
 def test_scarabpay_checkout_requires_gateway_configuration(client, monkeypatch):
-    monkeypatch.setattr(main.os, "environ", {k: v for k, v in main.os.environ.items() if k != "SCARABPAY_PAYMENT_API_KEY"})
+    monkeypatch.delenv("SCARABPAY_PAYMENT_API_KEY", raising=False)
     product = add_product(client)
     order = place_order(client, product["id"], "checkout-not-configured").json()["order"]
     response = client.post(
@@ -164,7 +164,7 @@ def test_payment_webhook_rejects_invalid_signature(client, monkeypatch):
         content=b'{"id":"evt_1","event":"invoice.paid","data":{"order_id":"NX-123","status":"paid","paid_amount":"1.00"}}',
         headers={
             "X-ScarabPay-Delivery": "evt_1",
-            "X-ScarabPay-Signature": "t=1,v1=invalid",
+            "X-ScarabPay-Signature": f"t={int(__import__('time').time())},v1=invalid",
             "Content-Type": "application/json",
         },
     )
