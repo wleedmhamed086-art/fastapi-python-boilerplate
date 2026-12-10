@@ -145,3 +145,27 @@ def test_mixed_currency_order_is_rejected(client):
         },
     )
     assert response.status_code == 422
+
+def test_scarabpay_checkout_requires_gateway_configuration(client, monkeypatch):
+    monkeypatch.setattr(main.os, "environ", {k: v for k, v in main.os.environ.items() if k != "SCARABPAY_PAYMENT_API_KEY"})
+    product = add_product(client)
+    order = place_order(client, product["id"], "checkout-not-configured").json()["order"]
+    response = client.post(
+        f"/api/orders/{order['reference']}/checkout",
+        json={"customer_email": "buyer@example.com"},
+    )
+    assert response.status_code == 503
+
+
+def test_payment_webhook_rejects_invalid_signature(client, monkeypatch):
+    monkeypatch.setenv("SCARABPAY_PAYMENT_WEBHOOK_SECRET", "test-webhook-secret")
+    response = client.post(
+        "/api/payments/scarabpay/webhook",
+        content=b'{"id":"evt_1","event":"invoice.paid","data":{"order_id":"NX-123","status":"paid","paid_amount":"1.00"}}',
+        headers={
+            "X-ScarabPay-Delivery": "evt_1",
+            "X-ScarabPay-Signature": "t=1,v1=invalid",
+            "Content-Type": "application/json",
+        },
+    )
+    assert response.status_code == 400
