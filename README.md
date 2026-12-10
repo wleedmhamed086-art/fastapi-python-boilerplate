@@ -22,7 +22,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e .
 cp .env.example .env
-uvicorn main:app --reload
+uvicorn main:app --reload --env-file .env
 ```
 
 Open http://127.0.0.1:8000. The admin workspace is at /admin. API documentation: /api/docs.
