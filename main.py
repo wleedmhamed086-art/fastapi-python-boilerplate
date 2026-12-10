@@ -1,344 +1,358 @@
-from fastapi import FastAPI
-from fastapi.responses import HTMLResponse
+from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+import os
+import re
+import sqlite3
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from pathlib import Path
+from typing import Any
 
-app = FastAPI(
-    title="NEXORA",
-    description="NEXORA — Global Digital Products & Services",
-    version="1.0.0",
-)
+import httpx
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+APP_DIR = Path(__file__).resolve().parent
+PUBLIC_DIR = APP_DIR / "public"
+DB_PATH = os.getenv("DATABASE_PATH", "/tmp/nexora.db")
+ADMIN_API_KEY = os.getenv("NEXORA_ADMIN_API_KEY", "")
+ORDER_STATUSES = {"awaiting_payment", "paid", "processing", "fulfilled", "cancelled", "refunded"}
 
-@app.get("/api/data")
-def get_sample_data():
-    return {
-        "data": [
-            {"id": 1, "name": "Sample Item 1", "value": 100},
-            {"id": 2, "name": "Sample Item 2", "value": 200},
-            {"id": 3, "name": "Sample Item 3", "value": 300}
-        ],
-        "total": 3,
-        "timestamp": "2024-01-01T00:00:00Z"
-    }
+app = FastAPI(title="NEXORA", description="Global Digital Products & Services", version="1.0.0", docs_url="/api/docs", redoc_url=None)
 
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
-@app.get("/api/items/{item_id}")
-def get_item(item_id: int):
-    return {
-        "item": {
-            "id": item_id,
-            "name": "Sample Item " + str(item_id),
-            "value": item_id * 100
-        },
-        "timestamp": "2024-01-01T00:00:00Z"
-    }
+@contextmanager
+def db():
+    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(DB_PATH, timeout=20)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 20000")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
+def init_db() -> None:
+    with db() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS products (
+            id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '', category TEXT NOT NULL,
+            product_type TEXT NOT NULL DEFAULT 'digital', price TEXT NOT NULL,
+            currency TEXT NOT NULL DEFAULT 'USD', image_url TEXT,
+            delivery_note TEXT NOT NULL DEFAULT '', supplier TEXT NOT NULL DEFAULT 'manual',
+            supplier_product_id TEXT, active INTEGER NOT NULL DEFAULT 1, stock INTEGER,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_products_active_category ON products(active, category);
+        CREATE TABLE IF NOT EXISTS orders (
+            id TEXT PRIMARY KEY, reference TEXT NOT NULL UNIQUE, customer_email TEXT NOT NULL,
+            customer_name TEXT NOT NULL DEFAULT '', customer_note TEXT NOT NULL DEFAULT '',
+            currency TEXT NOT NULL, subtotal TEXT NOT NULL, total TEXT NOT NULL,
+            status TEXT NOT NULL, payment_status TEXT NOT NULL, supplier_status TEXT NOT NULL,
+            idempotency_key TEXT UNIQUE, request_hash TEXT NOT NULL, delivery_payload TEXT,
+            created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at DESC);
+        CREATE TABLE IF NOT EXISTS order_items (
+            id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+            product_id TEXT NOT NULL, product_name TEXT NOT NULL, quantity INTEGER NOT NULL,
+            unit_price TEXT NOT NULL, line_total TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
+            entity_type TEXT NOT NULL, entity_id TEXT NOT NULL,
+            details TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+        );
+        """)
 
-@app.get("/", response_class=HTMLResponse)
-def read_root():
-    return """
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>NEXORA — Digital Marketplace</title>
-        <link rel="icon" type="image/x-icon" href="/favicon.ico">
-        <style>
-            * {
-                margin: 0;
-                padding: 0;
-                box-sizing: border-box;
-            }
-            
-            body {
-                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
-                background-color: #000000;
-                color: #ffffff;
-                line-height: 1.6;
-                min-height: 100vh;
-                display: flex;
-                flex-direction: column;
-            }
-            
-            header {
-                border-bottom: 1px solid #333333;
-                padding: 0;
-            }
-            
-            nav {
-                max-width: 1200px;
-                margin: 0 auto;
-                display: flex;
-                align-items: center;
-                padding: 1rem 2rem;
-                gap: 2rem;
-            }
-            
-            .logo {
-                font-size: 1.25rem;
-                font-weight: 600;
-                color: #ffffff;
-                text-decoration: none;
-            }
-            
-            .nav-links {
-                display: flex;
-                gap: 1.5rem;
-                margin-left: auto;
-            }
-            
-            .nav-links a {
-                text-decoration: none;
-                color: #888888;
-                padding: 0.5rem 1rem;
-                border-radius: 6px;
-                transition: all 0.2s ease;
-                font-size: 0.875rem;
-                font-weight: 500;
-            }
-            
-            .nav-links a:hover {
-                color: #ffffff;
-                background-color: #111111;
-            }
-            
-            main {
-                flex: 1;
-                max-width: 1200px;
-                margin: 0 auto;
-                padding: 4rem 2rem;
-                display: flex;
-                flex-direction: column;
-                align-items: center;
-                text-align: center;
-            }
-            
-            .hero {
-                margin-bottom: 3rem;
-            }
-            
-            .hero-code {
-                margin-top: 2rem;
-                width: 100%;
-                max-width: 900px;
-                display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            }
-            
-            .hero-code pre {
-                background-color: #0a0a0a;
-                border: 1px solid #333333;
-                border-radius: 8px;
-                padding: 1.5rem;
-                text-align: left;
-                grid-column: 1 / -1;
-            }
-            
-            h1 {
-                font-size: 3rem;
-                font-weight: 700;
-                margin-bottom: 1rem;
-                background: linear-gradient(to right, #ffffff, #888888);
-                -webkit-background-clip: text;
-                -webkit-text-fill-color: transparent;
-                background-clip: text;
-            }
-            
-            .subtitle {
-                font-size: 1.25rem;
-                color: #888888;
-                margin-bottom: 2rem;
-                max-width: 600px;
-            }
-            
-            .cards {
-                display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-                gap: 1.5rem;
-                width: 100%;
-                max-width: 900px;
-            }
-            
-            .card {
-                background-color: #111111;
-                border: 1px solid #333333;
-                border-radius: 8px;
-                padding: 1.5rem;
-                transition: all 0.2s ease;
-                text-align: left;
-            }
-            
-            .card:hover {
-                border-color: #555555;
-                transform: translateY(-2px);
-            }
-            
-            .card h3 {
-                font-size: 1.125rem;
-                font-weight: 600;
-                margin-bottom: 0.5rem;
-                color: #ffffff;
-            }
-            
-            .card p {
-                color: #888888;
-                font-size: 0.875rem;
-                margin-bottom: 1rem;
-            }
-            
-            .card a {
-                display: inline-flex;
-                align-items: center;
-                color: #ffffff;
-                text-decoration: none;
-                font-size: 0.875rem;
-                font-weight: 500;
-                padding: 0.5rem 1rem;
-                background-color: #222222;
-                border-radius: 6px;
-                border: 1px solid #333333;
-                transition: all 0.2s ease;
-            }
-            
-            .card a:hover {
-                background-color: #333333;
-                border-color: #555555;
-            }
-            
-            .status-badge {
-                display: inline-flex;
-                align-items: center;
-                gap: 0.5rem;
-                background-color: #0070f3;
-                color: #ffffff;
-                padding: 0.25rem 0.75rem;
-                border-radius: 20px;
-                font-size: 0.75rem;
-                font-weight: 500;
-                margin-bottom: 2rem;
-            }
-            
-            .status-dot {
-                width: 6px;
-                height: 6px;
-                background-color: #00ff88;
-                border-radius: 50%;
-            }
-            
-            pre {
-                background-color: #0a0a0a;
-                border: 1px solid #333333;
-                border-radius: 6px;
-                padding: 1rem;
-                overflow-x: auto;
-                margin: 0;
-            }
-            
-            code {
-                font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
-                font-size: 0.85rem;
-                line-height: 1.5;
-                color: #ffffff;
-            }
-            
-            /* Syntax highlighting */
-            .keyword {
-                color: #ff79c6;
-            }
-            
-            .string {
-                color: #f1fa8c;
-            }
-            
-            .function {
-                color: #50fa7b;
-            }
-            
-            .class {
-                color: #8be9fd;
-            }
-            
-            .module {
-                color: #8be9fd;
-            }
-            
-            .variable {
-                color: #f8f8f2;
-            }
-            
-            .decorator {
-                color: #ffb86c;
-            }
-            
-            @media (max-width: 768px) {
-                nav {
-                    padding: 1rem;
-                    flex-direction: column;
-                    gap: 1rem;
-                }
-                
-                .nav-links {
-                    margin-left: 0;
-                }
-                
-                main {
-                    padding: 2rem 1rem;
-                }
-                
-                h1 {
-                    font-size: 2rem;
-                }
-                
-                .hero-code {
-                    grid-template-columns: 1fr;
-                }
-                
-                .cards {
-                    grid-template-columns: 1fr;
-                }
-            }
-        </style>
-    </head>
-    <body>
-        <header>
-            <nav>
-                <a href="/" class="logo">NEXORA</a>
-                <div class="nav-links">
-                    <a href="/docs">API Docs</a>
-                    <a href="/api/data">API</a>
-                </div>
-            </nav>
-        </header>
-        <main>
-            <div class="hero">
-                <h1>NEXORA</h1>
-                <div class="hero-code">
-                    <pre><code><span class="keyword">from</span> <span class="module">fastapi</span> <span class="keyword">import</span> <span class="class">FastAPI</span>
+@app.on_event("startup")
+def startup() -> None:
+    init_db()
 
-<span class="variable">app</span> = <span class="class">FastAPI</span>()
+def money(value: Any) -> Decimal:
+    try:
+        amount = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except (InvalidOperation, ValueError, TypeError):
+        raise HTTPException(422, "Invalid monetary amount")
+    if not amount.is_finite() or amount < 0:
+        raise HTTPException(422, "Amount must be a non-negative number")
+    return amount
 
-<span class="decorator">@app.get</span>(<span class="string">"/"</span>)
-<span class="keyword">def</span> <span class="function">read_root</span>():
-    <span class="keyword">return</span> {<span class="string">"Python"</span>: <span class="string">"on Vercel"</span>}</code></pre>
-                </div>
-            </div>
-            
-            <div class="cards">
-                <div class="card">
-                    <h3>Interactive API Docs</h3>
-                    <p>Explore this API's endpoints with the interactive Swagger UI. Test requests and view response schemas in real-time.</p>
-                    <a href="/docs">Open Swagger UI →</a>
-                </div>
-                
-                <div class="card">
-                    <h3>Sample Data</h3>
-                    <p>Access sample JSON data through our REST API. Perfect for testing and development purposes.</p>
-                    <a href="/api/data">Get Data →</a>
-                </div>
-                
-            </div>
-        </main>
-    </body>
-    </html>
-    """
+def audit(conn: sqlite3.Connection, actor: str, action: str, entity_type: str, entity_id: str, details: dict[str, Any] | None = None) -> None:
+    conn.execute(
+        "INSERT INTO audit_log(id,actor,action,entity_type,entity_id,details,created_at) VALUES(?,?,?,?,?,?,?)",
+        (str(uuid.uuid4()), actor, action, entity_type, entity_id, json.dumps(details or {}, ensure_ascii=False), now_iso()),
+    )
+
+def require_admin(x_admin_key: str | None = Header(default=None)) -> str:
+    if not ADMIN_API_KEY:
+        raise HTTPException(503, "Admin access is not configured. Set NEXORA_ADMIN_API_KEY on the server.")
+    if not x_admin_key or not hmac.compare_digest(x_admin_key, ADMIN_API_KEY):
+        raise HTTPException(401, "Invalid admin credentials")
+    return "admin"
+
+class ProductInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    name: str = Field(min_length=2, max_length=140)
+    description: str = Field(default="", max_length=4000)
+    category: str = Field(min_length=2, max_length=60)
+    product_type: str = Field(default="digital", pattern="^(digital|service|ai_solution)$")
+    price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    currency: str = Field(default="USD", pattern="^(USD|EUR|GBP|SAR|AED|USDT)$")
+    image_url: str | None = Field(default=None, max_length=1000)
+    delivery_note: str = Field(default="", max_length=1000)
+    supplier: str = Field(default="manual", pattern="^(manual|scarabpay)$")
+    supplier_product_id: str | None = Field(default=None, max_length=120)
+    active: bool = True
+    stock: int | None = Field(default=None, ge=0)
+
+    @field_validator("image_url")
+    @classmethod
+    def safe_image_url(cls, value: str | None) -> str | None:
+        if value and not value.startswith(("https://", "/")):
+            raise ValueError("Image URL must use HTTPS or a local path")
+        return value
+
+class OrderLine(BaseModel):
+    product_id: str = Field(min_length=1, max_length=80)
+    quantity: int = Field(ge=1, le=20)
+
+class OrderInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    customer_email: str = Field(min_length=5, max_length=254)
+    customer_name: str = Field(default="", max_length=120)
+    customer_note: str = Field(default="", max_length=1000)
+    items: list[OrderLine] = Field(min_length=1, max_length=30)
+
+    @field_validator("customer_email")
+    @classmethod
+    def valid_email(cls, value: str) -> str:
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
+            raise ValueError("Enter a valid email address")
+        return value.lower()
+
+def slugify(value: str) -> str:
+    value = re.sub(r"[^a-zA-Z0-9]+", "-", value.lower()).strip("-")
+    return value[:90] or uuid.uuid4().hex[:12]
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "service": "NEXORA", "version": app.version, "time": now_iso()}
+
+@app.get("/api/categories")
+def categories():
+    return [
+        {"id": "digital", "name": "Digital Products", "description": "Downloadable tools, templates and resources"},
+        {"id": "services", "name": "Creative Services", "description": "Specialist work delivered to order"},
+        {"id": "ai", "name": "AI Solutions", "description": "AI tools, workflows and subscriptions"},
+    ]
+
+@app.get("/api/products")
+def list_products(category: str | None = None, q: str | None = Query(default=None, max_length=100), limit: int = Query(default=60, ge=1, le=100), offset: int = Query(default=0, ge=0)):
+    clauses = ["active=1"]
+    params: list[Any] = []
+    if category:
+        clauses.append("category=?")
+        params.append(category)
+    if q:
+        clauses.append("(name LIKE ? OR description LIKE ?)")
+        params.extend([f"%{q}%", f"%{q}%"])
+    with db() as conn:
+        rows = conn.execute(
+            f"SELECT id,slug,name,description,category,product_type,price,currency,image_url,delivery_note,stock FROM products WHERE {' AND '.join(clauses)} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
+        ).fetchall()
+        total = conn.execute(f"SELECT COUNT(*) FROM products WHERE {' AND '.join(clauses)}", params).fetchone()[0]
+    return {"items": [dict(r) for r in rows], "total": total, "limit": limit, "offset": offset}
+
+@app.post("/api/orders", status_code=status.HTTP_201_CREATED)
+def create_order(payload: OrderInput, request: Request, idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
+    key = (idempotency_key or "").strip()[:120] or None
+    canonical = {"email": payload.customer_email, "name": payload.customer_name, "note": payload.customer_note,
+                 "items": sorted([{"product_id": i.product_id, "quantity": i.quantity} for i in payload.items], key=lambda x: x["product_id"])}
+    request_hash = hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
+    with db() as conn:
+        if key:
+            existing = conn.execute("SELECT * FROM orders WHERE idempotency_key=?", (key,)).fetchone()
+            if existing:
+                if existing["request_hash"] != request_hash:
+                    raise HTTPException(409, "Idempotency key was already used for a different order")
+                return {"order": public_order(existing), "replayed": True}
+        quantities: dict[str, int] = {}
+        for line in payload.items:
+            quantities[line.product_id] = quantities.get(line.product_id, 0) + line.quantity
+        products = []
+        for product_id, quantity in quantities.items():
+            product = conn.execute("SELECT * FROM products WHERE id=? AND active=1", (product_id,)).fetchone()
+            if not product:
+                raise HTTPException(404, f"Product unavailable: {product_id}")
+            if product["stock"] is not None and product["stock"] < quantity:
+                raise HTTPException(409, f"Insufficient stock for {product['name']}")
+            products.append(product)
+        currencies = {p["currency"] for p in products}
+        if len(currencies) != 1:
+            raise HTTPException(422, "An order can contain products in one currency only")
+        currency = currencies.pop()
+        subtotal = Decimal("0.00")
+        lines = []
+        for product in products:
+            quantity = quantities[product["id"]]
+            unit = money(product["price"])
+            line_total = unit * quantity
+            subtotal += line_total
+            lines.append((product, quantity, unit, line_total))
+        order_id = str(uuid.uuid4())
+        reference = "NX-" + uuid.uuid4().hex[:10].upper()
+        created = now_iso()
+        conn.execute(
+            """INSERT INTO orders(id,reference,customer_email,customer_name,customer_note,currency,subtotal,total,status,payment_status,supplier_status,idempotency_key,request_hash,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (order_id, reference, payload.customer_email, payload.customer_name, payload.customer_note, currency, str(subtotal), str(subtotal), "awaiting_payment", "unpaid", "not_started", key, request_hash, created, created),
+        )
+        for product, quantity, unit, line_total in lines:
+            conn.execute("INSERT INTO order_items(id,order_id,product_id,product_name,quantity,unit_price,line_total) VALUES(?,?,?,?,?,?,?)",
+                         (str(uuid.uuid4()), order_id, product["id"], product["name"], quantity, str(unit), str(line_total)))
+        audit(conn, "customer", "order.created", "order", order_id, {"reference": reference, "currency": currency, "total": str(subtotal)})
+        saved = conn.execute("SELECT * FROM orders WHERE id=?", (order_id,)).fetchone()
+    return {"order": public_order(saved), "replayed": False, "message": "Order created. Payment is not yet collected."}
+
+def public_order(row: sqlite3.Row) -> dict[str, Any]:
+    return {"reference": row["reference"], "customer_email": row["customer_email"], "currency": row["currency"],
+            "total": row["total"], "status": row["status"], "payment_status": row["payment_status"], "created_at": row["created_at"]}
+
+@app.get("/api/orders/{reference}")
+def get_order(reference: str, email: str = Query(min_length=5, max_length=254)):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM orders WHERE reference=?", (reference.upper(),)).fetchone()
+        if not row or not hmac.compare_digest(row["customer_email"].lower(), email.lower()):
+            raise HTTPException(404, "Order not found")
+        items = conn.execute("SELECT product_name,quantity,unit_price,line_total FROM order_items WHERE order_id=?", (row["id"],)).fetchall()
+    return {"order": public_order(row), "items": [dict(i) for i in items]}
+
+@app.post("/api/admin/products", status_code=201)
+def admin_create_product(payload: ProductInput, actor: str = Depends(require_admin)):
+    product_id = str(uuid.uuid4())
+    slug = slugify(payload.name)
+    created = now_iso()
+    with db() as conn:
+        if conn.execute("SELECT 1 FROM products WHERE slug=?", (slug,)).fetchone():
+            slug = f"{slug}-{product_id[:6]}"
+        conn.execute(
+            """INSERT INTO products(id,slug,name,description,category,product_type,price,currency,image_url,delivery_note,supplier,supplier_product_id,active,stock,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (product_id, slug, payload.name, payload.description, payload.category, payload.product_type, str(money(payload.price)), payload.currency,
+             payload.image_url, payload.delivery_note, payload.supplier, payload.supplier_product_id, int(payload.active), payload.stock, created, created))
+        audit(conn, actor, "product.created", "product", product_id, {"slug": slug})
+        row = conn.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
+    return {"product": dict(row)}
+
+@app.get("/api/admin/orders")
+def admin_orders(status_filter: str | None = Query(default=None, alias="status"), limit: int = Query(default=100, ge=1, le=200), actor: str = Depends(require_admin)):
+    with db() as conn:
+        if status_filter and status_filter not in ORDER_STATUSES:
+            raise HTTPException(422, "Unknown order status")
+        if status_filter:
+            rows = conn.execute("SELECT * FROM orders WHERE status=? ORDER BY created_at DESC LIMIT ?", (status_filter, limit)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM orders ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+        result = []
+        for row in rows:
+            item_rows = conn.execute("SELECT product_name,quantity,unit_price,line_total FROM order_items WHERE order_id=?", (row["id"],)).fetchall()
+            result.append({**dict(row), "items": [dict(i) for i in item_rows], "delivery_payload": None})
+    return {"items": result}
+
+@app.post("/api/admin/orders/{reference}/confirm-payment")
+def confirm_payment(reference: str, actor: str = Depends(require_admin)):
+    with db() as conn:
+        row = conn.execute("SELECT * FROM orders WHERE reference=?", (reference.upper(),)).fetchone()
+        if not row:
+            raise HTTPException(404, "Order not found")
+        if row["payment_status"] == "paid":
+            return {"order": public_order(row), "changed": False}
+        if row["status"] in {"cancelled", "refunded"}:
+            raise HTTPException(409, "Cannot confirm payment for a cancelled or refunded order")
+        conn.execute("UPDATE orders SET payment_status='paid',status='paid',updated_at=? WHERE id=?", (now_iso(), row["id"]))
+        audit(conn, actor, "payment.manually_confirmed", "order", row["id"], {"reference": row["reference"]})
+        updated = conn.execute("SELECT * FROM orders WHERE id=?", (row["id"],)).fetchone()
+    return {"order": public_order(updated), "changed": True, "message": "Payment marked as received by an administrator. Supplier fulfilment has not been triggered."}
+
+@app.post("/api/admin/orders/{reference}/deliver")
+def deliver_order(reference: str, delivery: dict[str, Any], actor: str = Depends(require_admin)):
+    if not delivery or len(json.dumps(delivery, ensure_ascii=False)) > 20000:
+        raise HTTPException(422, "A delivery payload is required (maximum 20 KB)")
+    with db() as conn:
+        row = conn.execute("SELECT * FROM orders WHERE reference=?", (reference.upper(),)).fetchone()
+        if not row:
+            raise HTTPException(404, "Order not found")
+        if row["payment_status"] != "paid":
+            raise HTTPException(409, "Order must be paid before delivery")
+        conn.execute("UPDATE orders SET status='fulfilled',supplier_status='fulfilled',delivery_payload=?,updated_at=? WHERE id=?",
+                     (json.dumps(delivery, ensure_ascii=False), now_iso(), row["id"]))
+        audit(conn, actor, "order.delivered", "order", row["id"], {"reference": row["reference"]})
+        updated = conn.execute("SELECT * FROM orders WHERE id=?", (row["id"],)).fetchone()
+    return {"order": public_order(updated), "message": "Delivery recorded."}
+
+@app.get("/api/admin/audit")
+def admin_audit(limit: int = Query(default=100, ge=1, le=300), actor: str = Depends(require_admin)):
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+    return {"items": [dict(r) for r in rows]}
+
+def scarabpay_configured() -> bool:
+    return bool(os.getenv("SCARABPAY_API_TOKEN"))
+
+@app.get("/api/admin/suppliers/scarabpay/me")
+async def scarabpay_me(actor: str = Depends(require_admin)):
+    token = os.getenv("SCARABPAY_API_TOKEN", "")
+    if not token:
+        raise HTTPException(503, "ScarabPay is not configured")
+    base = os.getenv("SCARABPAY_API_BASE_URL", "https://api.scarabpay.com/api/gift-merchants/v1").rstrip("/")
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.get(f"{base}/me", headers={"Authorization": f"Bearer {token}"})
+    if response.status_code >= 400:
+        raise HTTPException(502, f"ScarabPay returned HTTP {response.status_code}")
+    return {"configured": True, "supplier_account": response.json()}
+
+@app.get("/api/admin/suppliers/scarabpay/products")
+async def scarabpay_products(actor: str = Depends(require_admin)):
+    token = os.getenv("SCARABPAY_API_TOKEN", "")
+    if not token:
+        raise HTTPException(503, "ScarabPay is not configured")
+    base = os.getenv("SCARABPAY_API_BASE_URL", "https://api.scarabpay.com/api/gift-merchants/v1").rstrip("/")
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(f"{base}/products", headers={"Authorization": f"Bearer {token}"})
+    if response.status_code >= 400:
+        raise HTTPException(502, f"ScarabPay returned HTTP {response.status_code}")
+    return {"supplier": "scarabpay", "catalogue": response.json(), "synced": False}
+
+@app.get("/api/admin/suppliers/scarabpay/status")
+def scarabpay_status(actor: str = Depends(require_admin)):
+    return {"configured": scarabpay_configured(),
+            "base_url": os.getenv("SCARABPAY_API_BASE_URL", "https://api.scarabpay.com/api/gift-merchants/v1"),
+            "automatic_fulfilment": False,
+            "note": "Supplier orders are disabled until the provider order schema, customer payment flow and live account are verified."}
+
+@app.get("/", include_in_schema=False)
+def storefront():
+    index = PUBLIC_DIR / "index.html"
+    if not index.exists():
+        return JSONResponse({"service": "NEXORA", "message": "Storefront asset missing"}, status_code=503)
+    return FileResponse(index)
+
+if PUBLIC_DIR.exists():
+    app.mount("/assets", StaticFiles(directory=PUBLIC_DIR), name="assets")

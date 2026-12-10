@@ -1,27 +1,38 @@
 # NEXORA
 
-**Global Digital Products & Services**
+**Global Digital Products & Services**  
+*Your Digital World. One Marketplace.*
 
-Your Digital World. One Marketplace.
+NEXORA is a bilingual Arabic/English storefront and commerce backend for digital products, creative services and AI solutions.
 
-NEXORA is the working project name for a global digital marketplace covering digital products, creative services, and AI solutions.
+## Implemented foundation
 
-## Current engineering foundation
-
-This repository was selected as a separate backend starting point for NEXORA. It currently contains a minimal FastAPI/Vercel example; it is **not yet a complete marketplace**.
-
-Development is taking place on `feature/nexora-store-foundation`. The `main` branch has not been changed.
-
-## Planned backend capabilities
-
-- Product catalogue and supplier integration
-- Internal order lifecycle and idempotency protection
-- Customer payment status tracking; customer payment gateway remains unconfigured
-- A server-side ScarabPay supplier adapter
-- Order fulfilment, audit logs, and operational error handling
-
-ScarabPay is a supplier integration, not customer payment collection. Live purchases must remain disabled until customer payment is independently confirmed and supplier account readiness is verified.
+- Responsive storefront with language switching, category filters, search and cart.
+- Public catalogue API and server-side price calculation.
+- Guest order creation with unique references and idempotency protection.
+- Multi-currency product catalogue; each order must use one currency.
+- Admin-protected product creation, order review, manual payment confirmation, delivery recording and audit log.
+- ScarabPay supplier account and catalogue read-only connectivity using server-side Bearer credentials.
+- Supplier purchasing is deliberately disabled. ScarabPay is a supplier, not the customer payment gateway.
 
 ## Local development
 
-Use the repository's configured Vercel/Python workflow to run the FastAPI application locally.
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .
+cp .env.example .env
+uvicorn main:app --reload
+```
+
+Open http://127.0.0.1:8000. API documentation: /api/docs.
+
+Set a strong NEXORA_ADMIN_API_KEY before using admin routes. Send it in the X-Admin-Key header. Never expose it in client-side code or commit real credentials.
+
+## Production requirements
+
+The default SQLite database is for local evaluation only. Serverless filesystems are ephemeral; production requires managed persistent PostgreSQL and migrations before accepting real orders. No customer payment gateway is configured. Payment confirmation is currently a manual admin action and must only be used after independently verifying receipt of funds.
+
+ScarabPay currently supports read-only GET /me and GET /products calls based on the supplied Postman collection. The exact create-order payload, callback/signature contract, live account readiness and fulfilment semantics must be verified before enabling supplier purchases. No supplier order is placed automatically.
+
+Before launch: connect persistent PostgreSQL, add authentication and role management, configure a customer payment provider, verify supplier order contracts, implement signed webhook verification, add rate limiting and email notifications, and run deployment/security tests.
