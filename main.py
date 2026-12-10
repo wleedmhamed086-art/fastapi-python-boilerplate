@@ -7,7 +7,7 @@ import os
 import re
 import sqlite3
 import uuid
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
@@ -25,7 +25,12 @@ DB_PATH = os.getenv("DATABASE_PATH", "/tmp/nexora.db")
 ADMIN_API_KEY = os.getenv("NEXORA_ADMIN_API_KEY", "")
 ORDER_STATUSES = {"awaiting_payment", "paid", "processing", "fulfilled", "cancelled", "refunded"}
 
-app = FastAPI(title="NEXORA", description="Global Digital Products & Services", version="1.0.0", docs_url="/api/docs", redoc_url=None)
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    init_db()
+    yield
+
+app = FastAPI(title="NEXORA", description="Global Digital Products & Services", version="1.0.0", docs_url="/api/docs", redoc_url=None, lifespan=lifespan)
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -79,10 +84,6 @@ def init_db() -> None:
             details TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
         );
         """)
-
-@app.on_event("startup")
-def startup() -> None:
-    init_db()
 
 def money(value: Any) -> Decimal:
     try:
