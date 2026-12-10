@@ -11,6 +11,7 @@ NEXORA is a bilingual Arabic/English storefront and commerce backend for digital
 - Public catalogue API and server-side price calculation.
 - Guest order creation with unique references and idempotency protection.
 - Multi-currency product catalogue; each order must use one currency.
+- Database adapter supports local SQLite and managed PostgreSQL through `DATABASE_URL`; PostgreSQL uses psycopg and server-side parameterized queries.
 - Admin-protected product creation, order review, manual payment confirmation, delivery recording and audit log.
 - ScarabPay supplier account and catalogue read-only connectivity using server-side Bearer credentials.
 - Supplier purchasing is deliberately disabled. ScarabPay is a supplier, not the customer payment gateway.
@@ -33,8 +34,8 @@ Run the automated tests with `pip install -e .[dev]` followed by `pytest`.
 
 ## Production requirements
 
-The default SQLite database is for local evaluation only. Serverless filesystems are ephemeral; production requires managed persistent PostgreSQL and migrations before accepting real orders. No customer payment gateway is configured. Payment confirmation is currently a manual admin action and must only be used after independently verifying receipt of funds.
+SQLite is intended for local evaluation only. For production, configure a managed PostgreSQL connection in `DATABASE_URL` (with TLS/SSL as required by the provider). The application creates its initial tables on startup; a versioned migration system and a tested backup/restore procedure are still required before production orders. No customer payment gateway is configured. Payment confirmation is currently a manual admin action and must only be used after independently verifying receipt of funds.
 
 ScarabPay currently supports read-only GET /me and GET /products calls based on the supplied Postman collection. The exact create-order payload, callback/signature contract, live account readiness and fulfilment semantics must be verified before enabling supplier purchases. No supplier order is placed automatically.
 
-Before launch: connect persistent PostgreSQL, add authentication and role management, configure a customer payment provider, verify supplier order contracts, implement signed webhook verification, add rate limiting and email notifications, and run deployment/security tests.
+Before launch: add versioned database migrations and backup/restore validation, add authentication and role management, configure a customer payment provider, verify supplier order contracts, implement signed webhook verification, add rate limiting and email notifications, and run deployment/security tests.
