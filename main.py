@@ -110,7 +110,7 @@ class ProductInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=2, max_length=140)
     description: str = Field(default="", max_length=4000)
-    category: str = Field(min_length=2, max_length=60)
+    category: str = Field(pattern="^(digital|services|ai)$")
     product_type: str = Field(default="digital", pattern="^(digital|service|ai_solution)$")
     price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
     currency: str = Field(default="USD", pattern="^(USD|EUR|GBP|SAR|AED|USDT)$")
@@ -242,7 +242,7 @@ def get_order(reference: str, email: str = Query(min_length=5, max_length=254)):
         if not row or not hmac.compare_digest(row["customer_email"].lower(), email.lower()):
             raise HTTPException(404, "Order not found")
         items = conn.execute("SELECT product_name,quantity,unit_price,line_total FROM order_items WHERE order_id=?", (row["id"],)).fetchall()
-    return {"order": public_order(row), "items": [dict(i) for i in items]}
+    return {"order": public_order(row), "items": [dict(i) for i in items], "delivery": json.loads(row["delivery_payload"]) if row["status"] == "fulfilled" and row["delivery_payload"] else None}
 
 @app.post("/api/admin/products", status_code=201)
 def admin_create_product(payload: ProductInput, actor: str = Depends(require_admin)):
@@ -260,6 +260,12 @@ def admin_create_product(payload: ProductInput, actor: str = Depends(require_adm
         audit(conn, actor, "product.created", "product", product_id, {"slug": slug})
         row = conn.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
     return {"product": dict(row)}
+
+@app.get("/api/admin/products")
+def admin_products(actor: str = Depends(require_admin)):
+    with db() as conn:
+        rows = conn.execute("SELECT * FROM products ORDER BY created_at DESC").fetchall()
+    return {"items": [dict(r) for r in rows]}
 
 @app.get("/api/admin/orders")
 def admin_orders(status_filter: str | None = Query(default=None, alias="status"), limit: int = Query(default=100, ge=1, le=200), actor: str = Depends(require_admin)):
@@ -346,6 +352,13 @@ def scarabpay_status(actor: str = Depends(require_admin)):
             "base_url": os.getenv("SCARABPAY_API_BASE_URL", "https://api.scarabpay.com/api/gift-merchants/v1"),
             "automatic_fulfilment": False,
             "note": "Supplier orders are disabled until the provider order schema, customer payment flow and live account are verified."}
+
+@app.get("/admin", include_in_schema=False)
+def admin_dashboard():
+    page = PUBLIC_DIR / "admin.html"
+    if not page.exists():
+        raise HTTPException(404, "Admin dashboard not installed")
+    return FileResponse(page)
 
 @app.get("/", include_in_schema=False)
 def storefront():

@@ -25,9 +25,11 @@ cp .env.example .env
 uvicorn main:app --reload
 ```
 
-Open http://127.0.0.1:8000. API documentation: /api/docs.
+Open http://127.0.0.1:8000. The admin workspace is at /admin. API documentation: /api/docs.
 
-Set a strong NEXORA_ADMIN_API_KEY before using admin routes. Send it in the X-Admin-Key header. Never expose it in client-side code or commit real credentials.
+Set a strong NEXORA_ADMIN_API_KEY before using the /admin workspace or protected API routes. The admin key is entered at connection time and held only in page memory; send it in the X-Admin-Key header. Never commit real credentials or embed them in the storefront.
+
+Run the automated tests with `pip install -e .[dev]` followed by `pytest`.
 
 ## Production requirements
 
