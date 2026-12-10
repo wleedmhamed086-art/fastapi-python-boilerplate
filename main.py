@@ -261,6 +261,22 @@ def admin_create_product(payload: ProductInput, actor: str = Depends(require_adm
         row = conn.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
     return {"product": dict(row)}
 
+@app.patch("/api/admin/products/{product_id}")
+def admin_update_product(product_id: str, payload: ProductInput, actor: str = Depends(require_admin)):
+    with db() as conn:
+        existing = conn.execute("SELECT id FROM products WHERE id=?", (product_id,)).fetchone()
+        if not existing:
+            raise HTTPException(404, "Product not found")
+        conn.execute(
+            """UPDATE products SET name=?,description=?,category=?,product_type=?,price=?,currency=?,image_url=?,
+            delivery_note=?,supplier=?,supplier_product_id=?,active=?,stock=?,updated_at=? WHERE id=?""",
+            (payload.name, payload.description, payload.category, payload.product_type, str(money(payload.price)),
+             payload.currency, payload.image_url, payload.delivery_note, payload.supplier, payload.supplier_product_id,
+             int(payload.active), payload.stock, now_iso(), product_id))
+        audit(conn, actor, "product.updated", "product", product_id, {"active": payload.active})
+        row = conn.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
+    return {"product": dict(row)}
+
 @app.get("/api/admin/products")
 def admin_products(actor: str = Depends(require_admin)):
     with db() as conn:
