@@ -60,6 +60,11 @@ Cloudflare can assign a workers.dev hostname if enabled for the account. ScarabP
 - Separate, read-only Gift Merchants supplier status/account/catalogue checks.
 - Existing public storefront and admin HTML served as Workers Static Assets.
 
+
+## Free-plan boundaries
+
+Cloudflare's current Free limits include 100,000 Worker requests per day. D1 Free currently includes 5 million rows read per day, 100,000 rows written per day, 500 MB per database and 5 GB aggregate storage per account. D1 Free allows up to 50 read-query subrequests per Worker invocation; batched statements count as one query for that limit. If daily D1 read/write limits are exceeded, database queries stop working until the daily reset. These are usage limits, not a guarantee of unlimited free production hosting. Review Cloudflare's current pricing and limits before launch.
+
 ## Release gates
 
 This is a Cloudflare implementation branch, not proof of a deployed or production-tested store. Before live payments:
