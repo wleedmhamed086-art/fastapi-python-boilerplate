@@ -24,6 +24,14 @@ CREATE TABLE IF NOT EXISTS products (
 CREATE INDEX IF NOT EXISTS idx_products_active_category
     ON products(active, category);
 
+-- Reject atomic stock reservations that would make tracked inventory negative.
+CREATE TRIGGER IF NOT EXISTS prevent_negative_product_stock
+BEFORE UPDATE OF stock ON products
+WHEN OLD.stock IS NOT NULL AND NEW.stock < 0
+BEGIN
+    SELECT RAISE(ABORT, 'Insufficient stock');
+END;
+
 CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,
     reference TEXT NOT NULL UNIQUE,
