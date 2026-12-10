@@ -103,3 +103,45 @@ def test_admin_closed_without_secret(tmp_path, monkeypatch):
 def test_storefront_and_admin_pages(client):
     assert client.get("/").status_code == 200
     assert client.get("/admin").status_code == 200
+
+
+def test_idempotency_key_cannot_be_reused_for_different_order(client):
+    product = add_product(client, "12.00")
+    first = place_order(client, product["id"], "same-key")
+    assert first.status_code == 201
+    changed = client.post(
+        "/api/orders",
+        headers={"Idempotency-Key": "same-key"},
+        json={
+            "customer_email": "different@example.com",
+            "items": [{"product_id": product["id"], "quantity": 1}],
+        },
+    )
+    assert changed.status_code == 409
+
+
+def test_mixed_currency_order_is_rejected(client):
+    usd = add_product(client, "10.00")
+    eur_response = client.post(
+        "/api/admin/products",
+        headers={"X-Admin-Key": "test-admin-secret"},
+        json={
+            "name": "Euro Resource",
+            "category": "digital",
+            "price": "9.00",
+            "currency": "EUR",
+            "active": True,
+        },
+    )
+    assert eur_response.status_code == 201
+    response = client.post(
+        "/api/orders",
+        json={
+            "customer_email": "buyer@example.com",
+            "items": [
+                {"product_id": usd["id"], "quantity": 1},
+                {"product_id": eur_response.json()["product"]["id"], "quantity": 1},
+            ],
+        },
+    )
+    assert response.status_code == 422
