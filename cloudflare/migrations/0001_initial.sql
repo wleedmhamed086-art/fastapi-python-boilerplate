@@ -2,8 +2,6 @@
 -- Apply with: npx wrangler d1 migrations apply nexora-db --local
 -- Then apply to the remote database only after reviewing the target account/database.
 
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS products (
     id TEXT PRIMARY KEY,
     slug TEXT NOT NULL UNIQUE,
